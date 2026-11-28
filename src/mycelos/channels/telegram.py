@@ -980,9 +980,12 @@ async def handle_message(message: types.Message) -> None:
                 response_text = _render_events(result)
                 if response_text:
                     for chunk in _split_message(response_text, 4000):
-                        await message.answer(chunk, parse_mode=ParseMode.MARKDOWN)
+                        await _safe_answer(message, chunk)
             else:
-                await message.answer(result, parse_mode=ParseMode.MARKDOWN)
+                # Slash output can carry note titles and headlines with
+                # unbalanced "_" or "*"; _safe_answer falls back to plain text.
+                for chunk in _split_message(result, 4000):
+                    await _safe_answer(message, chunk)
             return
 
     # /start command — Telegram special

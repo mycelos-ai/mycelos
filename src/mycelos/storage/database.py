@@ -56,7 +56,7 @@ class SQLiteStorage:
 
         # Check if newest tables exist — if any missing, re-apply full schema
         # (CREATE TABLE IF NOT EXISTS is idempotent, safe to re-run)
-        for check_table in ("llm_usage", "channels", "background_tasks", "users", "knowledge_notes", "session_agents", "tool_usage", "local_sources", "local_source_versions", "local_source_items", "local_source_checks", "local_source_check_items", "source_article_roots", "source_articles", "knowledge_relations", "local_source_metadata"):
+        for check_table in ("llm_usage", "channels", "background_tasks", "users", "knowledge_notes", "session_agents", "tool_usage", "local_sources", "local_source_versions", "local_source_items", "local_source_checks", "local_source_check_items", "source_article_roots", "source_articles", "knowledge_relations", "local_source_metadata", "web_sources", "web_source_state", "web_items"):
             try:
                 self._conn.execute(f"SELECT 1 FROM {check_table} LIMIT 0")
             except sqlite3.OperationalError:

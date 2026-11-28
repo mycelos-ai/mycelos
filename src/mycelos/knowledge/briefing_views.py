@@ -15,6 +15,9 @@ first message"):
    next to the views because they keep their own resolve actions.
 4. ``evidence``: new contradictions, as a teaser.
 5. ``graph_slice``: one rediscovered older note and the arrival it relates to.
+6. ``feed``: new entries from web sources (feeds, watched pages), then
+   news on the user's topics. Sources that could not be read are named in
+   the view's reason, so a broken feed is never silently empty.
 
 A fact group without data yields no view. Data that does not validate is
 dropped (logged), never shown half-built.
@@ -117,7 +120,57 @@ def rediscovered_view(facts: dict) -> KnowledgeView | None:
     )
 
 
-_BUILDERS = (counts_view, evidence_view, rediscovered_view)
+def _feed_entries(items: list[dict]) -> list[dict[str, Any]]:
+    return [{
+        "title": _cut(i.get("title")),
+        "url": str(i.get("url") or "")[:2000],
+        "source": _cut(i.get("source"), 120),
+        "date": str(i.get("date") or "")[:40],
+        "summary": _cut(i.get("summary"), 600),
+        "pinned": i.get("mode") == "always",
+    } for i in items if str(i.get("title") or "").strip()]
+
+
+def _problems_reason(problems: list[dict], kind_filter) -> str:
+    names = [p["name"] for p in problems if kind_filter(p.get("kind"))]
+    if not names:
+        return ""
+    return t("briefing.view.sources_problems", names=", ".join(names))
+
+
+def sources_view(facts: dict) -> KnowledgeView | None:
+    entries = _feed_entries(facts.get("web_items") or [])
+    problems = _problems_reason(facts.get("source_problems") or [], lambda k: k != "search")
+    if not entries and not problems:
+        return None
+    if not entries:
+        entries = [{"title": _cut(t("briefing.view.sources_none_readable"))}]
+    reason = t("briefing.view.sources_reason")
+    return make_view(
+        "feed",
+        title=t("briefing.view.sources_title"),
+        reason=_cut(f"{reason} {problems}".strip()),
+        data={"entries": entries},
+    )
+
+
+def news_view(facts: dict) -> KnowledgeView | None:
+    entries = _feed_entries(facts.get("news_items") or [])
+    problems = _problems_reason(facts.get("source_problems") or [], lambda k: k == "search")
+    if not entries and not problems:
+        return None
+    if not entries:
+        entries = [{"title": _cut(t("briefing.view.news_unavailable"))}]
+    reason = t("briefing.view.news_reason")
+    return make_view(
+        "feed",
+        title=t("briefing.view.news_title"),
+        reason=_cut(f"{reason} {problems}".strip()),
+        data={"entries": entries},
+    )
+
+
+_BUILDERS = (counts_view, evidence_view, rediscovered_view, sources_view, news_view)
 
 
 def build_views(facts: dict) -> list[KnowledgeView]:

@@ -226,6 +226,7 @@ class ToolRegistry:
         from mycelos.tools import workflow as _workflow
         from mycelos.tools import session as _session
         from mycelos.tools import local_sources as _local_sources
+        from mycelos.tools import briefing_sources as _briefing_sources
 
         _web.register(cls)
         _memory.register(cls)
@@ -244,6 +245,7 @@ class ToolRegistry:
         # @n24q02m/better-email-mcp MCP server, registered as a recipe.
         _session.register(cls)
         _local_sources.register(cls)
+        _briefing_sources.register(cls)
         from mycelos.tools import settings as _settings
         _settings.register(cls)
 

@@ -129,6 +129,18 @@ def demo_views() -> list[KnowledgeView]:
             alternatives=["text"],
         ),
         make_view(
+            "feed",
+            title="New from your sources",
+            reason="Entries from your feeds since the last briefing",
+            data={"entries": [
+                {"title": "Release notes 4.2: offline sync", "url": "https://example.org/releases/4-2",
+                 "source": "Example app", "date": "2026-11-03", "pinned": True},
+                {"title": "EU AI Act: what changes in 2027", "url": "https://example.org/ai-act",
+                 "source": "Tech news", "date": "2026-11-03",
+                 "summary": "An overview of the obligations for general-purpose models."},
+            ]},
+        ),
+        make_view(
             "approval_card",
             title="Attach Obsidian vault",
             reason="This would change your knowledge, so it needs your approval",

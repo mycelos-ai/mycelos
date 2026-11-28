@@ -46,6 +46,7 @@ def handle_slash_command(app: Any, command: str) -> str | list:
         "restart": _handle_restart,
         "credential": _handle_credential,
         "run": _handle_run,
+        "briefing": _handle_briefing,
     }
 
     handler = handlers.get(cmd)
@@ -121,6 +122,10 @@ def _handle_help(app: Any, args: list[str]) -> str:
 
 **/demo** — Feature demonstrations
   `/demo widget` — Show all widget types (Table, StatusCard, ProgressBar, etc.)
+
+**/briefing** — Daily briefing
+  `/briefing` — Show today's briefing
+  `/briefing refresh` — Fetch your web sources and build it again
 
 **/inbox** — File inbox
   `/inbox` — List files in inbox
@@ -1229,6 +1234,33 @@ def _demo_widgets() -> list:
 # ---------------------------------------------------------------------------
 # /inbox
 # ---------------------------------------------------------------------------
+
+def _handle_briefing(app: Any, args: list[str]) -> str | list:
+    """/briefing [refresh] — today's briefing as text and views.
+
+    The briefing is cached per day; ``refresh`` fetches the due web sources
+    and builds it again. Works in every channel: the web chat renders the
+    views, Telegram and the CLI their text fallback.
+    """
+    from mycelos.chat.events import text_event, widget_event
+    from mycelos.i18n import t
+    from mycelos.knowledge.briefing import get_or_build_briefing
+    from mycelos.widgets.views import view_from_payload
+
+    sub = args[0].lower() if args else ""
+    if sub not in ("", "refresh"):
+        return t("slash.briefing.usage")
+    if sub == "refresh":
+        from mycelos.knowledge.web_sources import WebSourceService
+        WebSourceService(app).fetch_due(budget_seconds=30.0)
+    briefing = get_or_build_briefing(app, rebuild=(sub == "refresh"))
+    events = [text_event(briefing.get("lead") or t("slash.briefing.empty"))]
+    for payload in briefing.get("views") or []:
+        events.append(widget_event(view_from_payload(payload, fallback=payload.get("fallback_text", ""))))
+    if not briefing.get("views"):
+        events.append(text_event(briefing.get("sections") or t("slash.briefing.empty")))
+    return events
+
 
 def _handle_inbox(app: Any, args: list[str]) -> str:
     """Handle /inbox — list, clear inbox items."""

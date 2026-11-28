@@ -1,5 +1,48 @@
 # Changelog
 
+## Week 48 (2026)
+
+### Daily briefing: works again, with your own web sources
+
+- **The briefing follows your time zone.** `briefing_time` and "today" now
+  use `user.timezone` (settable in Settings → Briefing, prefilled from the
+  browser). Docker containers run on UTC, so the 07:30 briefing came an
+  hour or two late and the day rolled over at 01:00.
+- **Telegram delivery no longer drops the briefing.** Messages over 4,096
+  characters are split, and Markdown Telegram cannot parse (an `_` or `*`
+  in a note title or headline) falls back to plain text per chunk. Before,
+  either case failed the send and it was retried every five minutes all
+  day. Reminders benefit too; slash replies in Telegram use the same
+  fallback.
+- **Web sources (`web_sources`, declarative: audit + config generation,
+  part of snapshots and rollback).** Feeds (RSS, Atom, RDF, JSON Feed),
+  Bluesky, Mastodon and YouTube profiles, watched pages without a feed
+  (text compared, a change becomes one entry, no LLM) and daily news
+  searches (DuckDuckGo, topics or `site:domain`). X/Twitter only through a
+  self-hosted bridge (RSSHub style), marked experimental. Feed discovery:
+  social shortcuts, the URL itself, `<link rel="alternate">`, common paths.
+  Fetching runs every 15 minutes in the scheduler (feeds hourly, pages
+  every six hours, searches daily, failing sources back off) and once more
+  before the morning briefing, through the SecurityProxy with SSRF checks
+  per redirect hop. XML with DOCTYPE/entities is refused; only http(s)
+  links survive. Entries are kept 14 days (`web_items`); a first fetch is
+  a baseline so a new feed does not flood the briefing.
+- **Briefing sections "New from your sources" and "News on your topics"**
+  as a new `feed` catalog view (system view, links open with
+  `noopener noreferrer`) and as Markdown for Telegram. At most three
+  entries per source, `briefing_max_items` in total (default 8); sources
+  set to "always show" come first. Sources that could not be read are
+  named instead of leaving the section silently empty.
+- **Configurable briefing:** sections on/off (`briefing_sections`),
+  number of entries, time, time zone, Telegram push, "build again" and
+  "send to Telegram now" on the new Settings → Briefing page.
+- **`/briefing` and `/briefing refresh`** show today's briefing again in
+  any channel (it used to disappear after the first view of the day).
+  Chat tool `briefing_sources` (list, discover, add, pause/resume,
+  always/normal, remove, fetch), so "take Golem out" works in the chat.
+- Briefing endpoints that build the briefing are no longer `async`, so the
+  LLM call no longer blocks the gateway's event loop.
+
 ## Week 46 (2026)
 
 ### Housekeeping: ChatService split into modules

@@ -22,6 +22,12 @@ SLASH_COMMANDS: dict[str, dict] = {
         "description": "Show available commands",
         "subs": {},
     },
+    "/briefing": {
+        "description": "Show today's daily briefing",
+        "subs": {
+            "refresh": "Fetch web sources and build it again",
+        },
+    },
     "/memory": {
         "description": "Manage persistent memory",
         "subs": {

@@ -641,3 +641,48 @@ CREATE TABLE IF NOT EXISTS view_proposals (
     resolved_at TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_view_proposals_status ON view_proposals(user_id, status);
+
+-- Briefing web sources: feeds, watched pages and news searches. Declarative
+-- state (Constitution Rule 2): WebSourceService audits every change and
+-- records a config generation; snapshots carry them as "web_sources".
+CREATE TABLE IF NOT EXISTS web_sources (
+    id         TEXT PRIMARY KEY,
+    user_id    TEXT NOT NULL DEFAULT 'default',
+    name       TEXT NOT NULL,
+    kind       TEXT NOT NULL CHECK(kind IN ('feed', 'page', 'search')),
+    platform   TEXT NOT NULL DEFAULT 'web',
+    url        TEXT NOT NULL DEFAULT '',
+    query      TEXT NOT NULL DEFAULT '',
+    mode       TEXT NOT NULL DEFAULT 'normal' CHECK(mode IN ('normal', 'always')),
+    enabled    INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+CREATE INDEX IF NOT EXISTS idx_web_sources_user ON web_sources(user_id, enabled);
+
+-- Fetch bookkeeping per web source. Operational, not declarative: a
+-- rollback keeps it.
+CREATE TABLE IF NOT EXISTS web_source_state (
+    source_id   TEXT PRIMARY KEY,
+    last_fetch  TEXT,
+    last_ok     TEXT,
+    error       TEXT,
+    failures    INTEGER NOT NULL DEFAULT 0,
+    fingerprint TEXT,
+    page_text   TEXT
+);
+
+-- Entries fetched from web sources; content, kept for 14 days.
+CREATE TABLE IF NOT EXISTS web_items (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    source_id   TEXT NOT NULL,
+    user_id     TEXT NOT NULL DEFAULT 'default',
+    guid        TEXT NOT NULL,
+    title       TEXT NOT NULL,
+    url         TEXT NOT NULL DEFAULT '',
+    summary     TEXT NOT NULL DEFAULT '',
+    published_at TEXT,
+    baseline    INTEGER NOT NULL DEFAULT 0,
+    fetched_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    UNIQUE (source_id, guid)
+);
+CREATE INDEX IF NOT EXISTS idx_web_items_fetched ON web_items(user_id, fetched_at);

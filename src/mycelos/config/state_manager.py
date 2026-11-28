@@ -27,7 +27,7 @@ class StateManager:
 
     def snapshot(self) -> dict[str, Any]:
         """Read all declarative tables and build a complete state snapshot."""
-        return {
+        state = {
             "schema_version": 2,
             "connectors": self._snapshot_connectors(),
             "agents": self._snapshot_agents(),
@@ -40,6 +40,10 @@ class StateManager:
             "scheduled_tasks": self._snapshot_scheduled_tasks(),
             "sources": self._snapshot_sources(),
         }
+        web_sources = self._snapshot_web_sources()
+        if web_sources is not None:
+            state["web_sources"] = web_sources
+        return state
 
     def restore(self, snapshot: dict[str, Any]) -> None:
         """Restore all declarative tables from a snapshot.
@@ -170,6 +174,11 @@ class StateManager:
         # were part of the state carry no "sources" key and leave them alone.
         if "sources" in snapshot:
             self._restore_sources(snapshot["sources"] or {})
+
+        # Briefing web sources. Older snapshots carry no key and keep them.
+        if "web_sources" in snapshot:
+            from mycelos.knowledge.web_sources import restore as _restore_web
+            _restore_web(self._storage, snapshot["web_sources"] or [])
 
         # Restore mounts
         for mid, info in snapshot.get("mounts", {}).items():
@@ -454,6 +463,19 @@ class StateManager:
             )
         ]
         return {"attachments": attachments, "rules": rules}
+
+    def _snapshot_web_sources(self) -> list[dict[str, Any]] | None:
+        """Briefing feeds, watched pages and news searches.
+
+        None (key left out) when the table cannot be read, so a rollback to
+        that generation leaves web sources alone instead of wiping them.
+        """
+        from mycelos.knowledge.web_sources import snapshot as _snapshot_web
+        try:
+            return _snapshot_web(self._storage)
+        except Exception:
+            logger.warning("web sources not readable for the snapshot", exc_info=True)
+            return None
 
     def _restore_sources(self, sources: dict[str, Any]) -> None:
         self._storage.execute("DELETE FROM source_attachments")
