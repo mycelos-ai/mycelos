@@ -177,6 +177,29 @@ class TreeChangeData(_Strict):
     changes: list[TreeChangeItem] = Field(min_length=1, max_length=_MAX_ITEMS)
 
 
+class FeedEntry(_Strict):
+    title: str = Field(min_length=1, max_length=_SHORT)
+    url: str = Field(default="", max_length=2000)
+    source: str = Field(default="", max_length=120)
+    date: str = Field(default="", max_length=40)
+    summary: str = Field(default="", max_length=600)
+    pinned: bool = False
+
+    @field_validator("url")
+    @classmethod
+    def _http_only(cls, value: str) -> str:
+        # Entries come from the web. Only plain http(s) links survive;
+        # javascript:, data: and the like become "no link".
+        value = value.strip()
+        if value and not (value.startswith("https://") or value.startswith("http://")):
+            return ""
+        return value
+
+
+class FeedData(_Strict):
+    entries: list[FeedEntry] = Field(min_length=1, max_length=60)
+
+
 # Actions an approval card may offer. They map to existing resolve paths
 # (capture, local-source import, move-with-teach, inbox). Data cannot add any.
 APPROVAL_ACTIONS: frozenset[str] = frozenset({
@@ -224,13 +247,14 @@ VIEW_SCHEMAS: dict[str, type[_Strict]] = {
     "evidence": EvidenceData,
     "tree_change": TreeChangeData,
     "approval_card": ApprovalCardData,
+    "feed": FeedData,
 }
 
 VIEW_TYPES: frozenset[str] = frozenset(VIEW_SCHEMAS)
 
 # Views produced only by system paths (capture, import, move), never chosen
 # for an answer and never accepted from a model hint.
-SYSTEM_VIEWS: frozenset[str] = frozenset({"tree_change", "approval_card"})
+SYSTEM_VIEWS: frozenset[str] = frozenset({"tree_change", "approval_card", "feed"})
 
 
 class InvalidView(ValueError):
@@ -444,6 +468,14 @@ def _fb_approval_card(d: ApprovalCardData) -> str:
     return "\n".join(lines)
 
 
+def _fb_feed(d: FeedData) -> str:
+    lines: list[str] = []
+    for e in d.entries:
+        head = f"- {e.title}" + (f" ({e.source})" if e.source else "")
+        lines.append(head + (f"\n  {e.url}" if e.url else ""))
+    return "\n".join(lines)
+
+
 _FALLBACKS: dict[str, Any] = {
     "timeline": _fb_timeline,
     "mind_map": _fb_mind_map,
@@ -454,4 +486,5 @@ _FALLBACKS: dict[str, Any] = {
     "evidence": _fb_evidence,
     "tree_change": _fb_tree_change,
     "approval_card": _fb_approval_card,
+    "feed": _fb_feed,
 }

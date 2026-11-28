@@ -234,6 +234,22 @@ def _ingest_failure_cause(exc: BaseException) -> str:
     return CAUSES["source_failed"]
 
 
+def web_sources_tick(
+    app: Any, user_id: str = "default", budget_seconds: float = 120.0,
+) -> dict[str, Any]:
+    """Fetch the briefing's web sources that are due. Never raises.
+
+    Feeds are fetched hourly, watched pages every six hours, news searches
+    once a day (see ``knowledge.web_sources.INTERVAL_MINUTES``). No LLM.
+    """
+    try:
+        from mycelos.knowledge.web_sources import WebSourceService
+        return WebSourceService(app, user_id).fetch_due(budget_seconds=budget_seconds)
+    except Exception as e:
+        logger.error("web_sources_tick FAILED: %s", e, exc_info=True)
+        return {"fetched": 0, "new": 0, "failed": 0, "error": str(e)}
+
+
 def briefing_tick(
     app: Any,
     user_id: str = "default",
@@ -256,6 +272,7 @@ def briefing_tick(
         DEFAULT_BRIEFING_TIME,
         deliver_briefing,
         is_briefing_due,
+        local_now,
     )
 
     recorder = RunRecorder(app.storage)
@@ -264,7 +281,9 @@ def briefing_tick(
         if not app.memory.get(user_id, "system", "briefing_enabled"):
             return {"enabled": False, "sent": False}
 
-        now = now or datetime.now()  # local time — briefing_time is local
+        # briefing_time is the user's local time (user.timezone); the
+        # server clock of a Docker container is UTC.
+        now = local_now(app, user_id, now)
         briefing_time = (
             app.memory.get(user_id, "system", "briefing_time")
             or DEFAULT_BRIEFING_TIME
@@ -275,6 +294,8 @@ def briefing_tick(
 
         # From here on the briefing is genuinely attempted, so it is a run.
         run_id = _open_run(recorder, "briefing", "briefing", user_id)
+        # Fresh entries from feeds and news searches before the build.
+        web_sources_tick(app, user_id, budget_seconds=45.0)
         result = deliver_briefing(app, user_id, reminder_service=reminder_service, now=now)
         if result.get("sent"):
             _close_run(recorder, run_id, "briefing",
@@ -395,6 +416,11 @@ def register_periodic_jobs(huey: Any, app: Any) -> None:
         ``auto_ingest_enabled``) — the check is a single memory read.
         """
         auto_ingest_check(app)
+
+    @huey.periodic_task(crontab(minute="*/15"))  # Every 15 minutes
+    def web_sources_periodic() -> None:
+        """Fetch due briefing web sources (feeds, pages, news searches)."""
+        web_sources_tick(app)
 
     @huey.periodic_task(crontab(minute="*/5"))  # Every 5 minutes
     def briefing_periodic() -> None:

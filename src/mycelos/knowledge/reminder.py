@@ -197,17 +197,38 @@ class ReminderService:
                 logger.debug("No Telegram chat_id configured")
                 return False
 
-            from mycelos.channels.telegram import call_telegram_api
-            result = call_telegram_api(
-                self._app,
-                "sendMessage",
-                {"chat_id": chat_id, "text": message, "parse_mode": "Markdown"},
+            from mycelos.channels.telegram import (
+                _split_message,
+                _strip_markdown,
+                call_telegram_api,
             )
-            if result.get("ok"):
-                logger.info("Telegram reminder sent to chat_id=%s", chat_id)
-                return True
-            logger.warning("Telegram API error: %s", result.get("description"))
-            return False
+            # Telegram rejects a message over 4096 characters, and legacy
+            # Markdown with an unbalanced "_" or "*" (common in note titles
+            # and headlines) with "can't parse entities". Either used to drop
+            # the whole briefing and retry it every tick. Send in chunks and
+            # fall back to plain text per chunk. Once a chunk went out the
+            # message counts as sent, so a retry never repeats it.
+            sent_any = False
+            for chunk in _split_message(message, 4000):
+                result = call_telegram_api(
+                    self._app,
+                    "sendMessage",
+                    {"chat_id": chat_id, "text": chunk, "parse_mode": "Markdown"},
+                )
+                if not result.get("ok"):
+                    logger.info("Telegram Markdown refused (%s); sending plain text",
+                                result.get("description"))
+                    result = call_telegram_api(
+                        self._app,
+                        "sendMessage",
+                        {"chat_id": chat_id, "text": _strip_markdown(chunk)},
+                    )
+                if not result.get("ok"):
+                    logger.warning("Telegram API error: %s", result.get("description"))
+                    return sent_any
+                sent_any = True
+            logger.info("Telegram reminder sent to chat_id=%s", chat_id)
+            return True
         except Exception as e:
             logger.warning("Telegram reminder failed: %s", e)
             return False

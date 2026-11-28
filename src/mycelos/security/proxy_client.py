@@ -79,7 +79,8 @@ class SecurityProxyClient:
                  credential: str | None = None, inject_as: str | None = None,
                  inline_credential: str | None = None,
                  timeout: int = 30,
-                 user_id: str = "default", agent_id: str | None = None) -> dict:
+                 user_id: str = "default", agent_id: str | None = None,
+                 max_body: int = 50_000) -> dict:
         """Proxy a GET request through the SecurityProxy.
 
         ``credential`` / ``inject_as`` let the proxy inject the raw secret
@@ -106,6 +107,7 @@ class SecurityProxyClient:
             "inject_credential": credential,
             "inject_as": inject_as,
             "inline_credential": inline_credential,
+            "max_body": max_body,
         }, headers=extra_headers)
         return resp.json()
 

@@ -60,6 +60,9 @@ SAMPLES = {
         "effects": ["412 notes into knowledge/obsidian"],
         "actions": [{"id": "approve", "label": "Attach"}, {"id": "cancel", "label": "Cancel"}],
     },
+    "feed": {"entries": [
+        {"title": "Release 4.2", "url": "https://example.org/4-2", "source": "Example blog"},
+    ]},
 }
 
 EXPECTED_TEXT = {
@@ -72,6 +75,7 @@ EXPECTED_TEXT = {
     "evidence": "„Deadline is 15 Nov“ (Call note)",
     "tree_change": "work/finance",
     "approval_card": "1. Attach",
+    "feed": "- Release 4.2 (Example blog)",
 }
 
 
@@ -86,9 +90,16 @@ def _view(view_type: str, **kw) -> KnowledgeView:
     )
 
 
-def test_catalog_has_the_nine_views():
+def test_catalog_has_the_ten_views():
     assert VIEW_TYPES == set(SAMPLES)
-    assert SYSTEM_VIEWS == {"tree_change", "approval_card"}
+    assert SYSTEM_VIEWS == {"tree_change", "approval_card", "feed"}
+
+
+@pytest.mark.parametrize("bad", ["javascript:alert(1)", "data:text/html,x", "ftp://x/y", " vbscript:x"])
+def test_feed_entries_keep_only_http_links(bad):
+    view = make_view("feed", title="T", reason="r",
+                     data={"entries": [{"title": "Entry", "url": bad}]})
+    assert view.data["entries"][0]["url"] == ""
 
 
 @pytest.mark.parametrize("view_type", sorted(SAMPLES))

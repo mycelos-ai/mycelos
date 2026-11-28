@@ -37,7 +37,7 @@
   if (customElements.get('mycelos-view')) return;
 
   const MERMAID_SRC = '/shared/mermaid.min.js';
-  const TYPES = ['timeline', 'mind_map', 'graph_slice', 'comparison', 'flow', 'counts', 'evidence', 'tree_change', 'approval_card'];
+  const TYPES = ['timeline', 'mind_map', 'graph_slice', 'comparison', 'flow', 'counts', 'evidence', 'tree_change', 'approval_card', 'feed'];
 
   // English defaults; the page's t() (web.views.* in the locale files) wins when present.
   const EN = {
@@ -50,6 +50,8 @@
     'views.type.evidence': 'Evidence',
     'views.type.tree_change': 'Filing',
     'views.type.approval_card': 'Approval',
+    'views.type.feed': 'Entries',
+    'views.pinned': 'always shown',
     'views.type.text': 'Text',
     'views.why': 'Why this view',
     'views.switch_to': 'Show as',
@@ -223,6 +225,13 @@
     .claim.supports{border-left-color:#1e7a45}.claim.contradicts{border-left-color:#ad3333}
     .claim blockquote{margin:0 0 6px;overflow-wrap:anywhere}
     .claim small{color:#536568;display:block}
+    .feed{list-style:none;margin:0;padding:0;display:grid;gap:10px}
+    .feed li{border-left:3px solid #dce6e4;padding:2px 0 2px 10px;overflow-wrap:anywhere}
+    .feed li.pinned{border-left-color:#176366}
+    .feed a{color:#176366;font-weight:600;text-underline-offset:3px}
+    .feed strong{font-weight:600}
+    .feed small{display:block;color:#536568}
+    .feed p{margin:2px 0 0;color:#33494c;font-size:14px}
     ul.tree{list-style:none;margin:0;padding:0}
     ul.tree li{padding:6px 0;border-bottom:1px solid #eef3f1;overflow-wrap:anywhere}
     .path{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px}
@@ -398,6 +407,16 @@
           }).join('')}</div>`;
         case 'tree_change':
           return this._tree(d.changes);
+        case 'feed':
+          return `<ul class="feed">${(d.entries || []).map((e) => {
+            // Entries come from the web: only http(s) links become anchors.
+            const url = /^https?:\/\//i.test(String(e.url || '')) ? String(e.url) : '';
+            const title = url
+              ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer nofollow">${esc(e.title)}</a>`
+              : `<strong>${esc(e.title)}</strong>`;
+            const meta = [e.source, e.date, e.pinned ? tr('views.pinned') : ''].filter(Boolean).map(esc).join(' · ');
+            return `<li class="${e.pinned ? 'pinned' : ''}">${title}${meta ? `<small>${meta}</small>` : ''}${e.summary ? `<p>${esc(e.summary)}</p>` : ''}</li>`;
+          }).join('')}</ul>`;
         case 'approval_card': {
           const sent = this._sentAction;
           const label = sent ? ((d.actions || []).find((a) => a.id === sent) || {}).label || sent : '';

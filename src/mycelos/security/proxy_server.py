@@ -54,6 +54,12 @@ class HttpProxyRequest(BaseModel):
     # URL/header substitution as inject_credential, but without a
     # credential-store lookup. Never logs the value.
     inline_credential: str | None = None
+    # Response body cap in characters. Feeds need more than the 50k
+    # default; the proxy never returns more than MAX_HTTP_BODY.
+    max_body: int = 50_000
+
+
+MAX_HTTP_BODY = 2_000_000
 
 
 class HttpProxyResponse(BaseModel):
@@ -531,7 +537,7 @@ def create_proxy_app() -> FastAPI:
             return JSONResponse({
                 "status": response.status_code,
                 "headers": dict(response.headers),
-                "body": response.text[:50_000],
+                "body": response.text[:max(1, min(req.max_body, MAX_HTTP_BODY))],
                 "url": req.url,
             })
 

@@ -17,6 +17,19 @@ Constitution Rule 2 does not apply, no config generation needed):
   first message of the day in the web chat
 * ``briefing_rediscovered_log`` — ``{path: iso_date}`` of notes the
   briefing resurfaced, so the same note does not come back within 30 days
+* ``briefing_sections``   — ``{section: bool}``, which sections go in
+  (see ``SECTIONS``; missing keys are on)
+* ``briefing_max_items``  — how many entries from web sources, default 8
+* ``briefing_x_bridge``   — base URL of a self-hosted X/Twitter bridge
+
+"Today" and ``briefing_time`` are the user's local time: the memory key
+``user.timezone`` (or ``users.timezone``), else the server clock. Docker
+containers run on UTC, so without this the briefing came an hour or two
+late and the day rolled over at 01:00.
+
+Web sources (feeds, watched pages, news searches) live in
+``knowledge.web_sources``; their new entries since the last briefing are
+the sections "New from your sources" and "News on your topics".
 
 Package 8 (generative UI) adds a visual form: ``build_briefing`` also
 returns ``views`` (catalog views, see ``knowledge.briefing_views``) and
@@ -30,6 +43,7 @@ import logging
 import re
 from datetime import date, datetime, time, timedelta, timezone
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from mycelos.i18n import t
 
@@ -47,16 +61,143 @@ _TIME_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
 
 _ACTIVE_STATUSES = ("open", "in-progress", "active")
 
+# Sections of the briefing the user can switch off. Missing keys are on.
+SECTIONS = ("tasks", "reminders", "knowledge", "sources", "news", "insights")
+DEFAULT_MAX_ITEMS = 8
+MAX_ITEMS_LIMIT = 30
+MAX_PER_SOURCE = 3
+MAX_NEWS_ITEMS = 6
+
 SYNTHESIS_SYSTEM_PROMPT = (
     "You are the morning briefing writer of a personal knowledge "
     "assistant. You receive structured facts about the user's day: "
-    "overdue tasks, tasks due today, reminders, and notes that arrived "
-    "in the last 24 hours. Write a short, friendly briefing in markdown "
-    "— maximum 200 words. Lead with what matters most today, mention "
-    "newly arrived content (e.g. imported emails) briefly, and keep a "
-    "warm, concise tone. Do not invent facts that are not in the data. "
+    "overdue tasks, tasks due today, reminders, notes that arrived "
+    "recently, and new entries from the user's web sources and news "
+    "searches. Write a short, friendly briefing in markdown — maximum "
+    "200 words. Lead with what matters most today, mention newly arrived "
+    "content (e.g. imported emails, notable headlines) briefly, and keep "
+    "a warm, concise tone. Do not list every headline; the full lists "
+    "follow your text. Do not invent facts that are not in the data. "
     "Respond in the user's language."
 )
+
+
+# ---- local time and settings --------------------------------------------
+
+def user_timezone(app: Any, user_id: str = "default"):
+    """The user's timezone (``user.timezone`` memory, then ``users.timezone``).
+
+    None means the server clock. Unknown names are ignored with a warning.
+    """
+    name = None
+    try:
+        name = app.memory.get(user_id, "system", "user.timezone")
+    except Exception:
+        name = None
+    if not name:
+        try:
+            row = app.storage.fetchone("SELECT timezone FROM users WHERE id = ?", (user_id,))
+            name = (row or {}).get("timezone")
+        except Exception:
+            name = None
+    if not name:
+        return None
+    try:
+        return ZoneInfo(str(name))
+    except (ZoneInfoNotFoundError, ValueError):
+        logger.warning("Unknown user timezone %r; using the server clock", name)
+        return None
+
+
+def local_now(app: Any, user_id: str = "default", now: datetime | None = None) -> datetime:
+    """``now`` (default: the current time) as a naive local time of the user."""
+    tz = user_timezone(app, user_id)
+    if now is None:
+        now = datetime.now(timezone.utc)
+    if now.tzinfo is None:
+        # Naive values are server-local (the scheduler passes datetime.now()).
+        now = now.astimezone()
+    return (now.astimezone(tz) if tz else now.astimezone()).replace(tzinfo=None)
+
+
+def local_today(app: Any, user_id: str = "default") -> str:
+    return local_now(app, user_id).date().isoformat()
+
+
+def briefing_settings(app: Any, user_id: str = "default") -> dict:
+    """Which sections are on and how many web entries the briefing carries."""
+    try:
+        raw = app.memory.get(user_id, "system", "briefing_sections")
+    except Exception:
+        raw = None
+    raw = raw if isinstance(raw, dict) else {}
+    sections = {key: bool(raw.get(key, True)) for key in SECTIONS}
+    try:
+        max_items = int(app.memory.get(user_id, "system", "briefing_max_items") or DEFAULT_MAX_ITEMS)
+    except (TypeError, ValueError):
+        max_items = DEFAULT_MAX_ITEMS
+    except Exception:
+        max_items = DEFAULT_MAX_ITEMS
+    max_items = max(1, min(MAX_ITEMS_LIMIT, max_items))
+    return {"sections": sections, "max_items": max_items}
+
+
+def select_web_items(items: list[dict], max_items: int, per_source: int = MAX_PER_SOURCE) -> list[dict]:
+    """Pick the entries for the briefing.
+
+    Sources marked ``always`` come first and are not limited per source;
+    the others give at most ``per_source`` entries each, newest first, until
+    ``max_items`` is reached. Deterministic for the same input.
+    """
+    always = [i for i in items if i.get("mode") == "always"]
+    normal = [i for i in items if i.get("mode") != "always"]
+    picked: list[dict] = list(always[:max_items])
+    per: dict[str, int] = {}
+    for item in normal:
+        if len(picked) >= max_items:
+            break
+        key = item.get("source_id") or item.get("source") or ""
+        if per.get(key, 0) >= per_source:
+            continue
+        per[key] = per.get(key, 0) + 1
+        picked.append(item)
+    return picked
+
+
+def _web_facts(app: Any, user_id: str, since: str, settings: dict) -> dict:
+    """New entries from web sources since ``since``, as briefing facts."""
+    empty = {"web_items": [], "news_items": [], "source_problems": []}
+    sections = settings["sections"]
+    if not (sections["sources"] or sections["news"]):
+        return empty
+    try:
+        from mycelos.knowledge.web_sources import WebSourceService
+        service = WebSourceService(app, user_id)
+        web = service.items_since(since, kinds=("feed", "page")) if sections["sources"] else []
+        news = service.items_since(since, kinds=("search",)) if sections["news"] else []
+        problems = [
+            p for p in service.problems()
+            if (p["kind"] == "search" and sections["news"])
+            or (p["kind"] != "search" and sections["sources"])
+        ]
+    except Exception:
+        logger.warning("web source read for briefing failed", exc_info=True)
+        return empty
+
+    def _slim(item: dict) -> dict:
+        return {
+            "title": item["title"], "url": item.get("url") or "",
+            "source": item.get("source") or "", "source_id": item.get("source_id"),
+            "platform": item.get("platform") or "web", "mode": item.get("mode") or "normal",
+            "date": (item.get("published_at") or item.get("fetched_at") or "")[:10],
+            "summary": (item.get("summary") or "")[:300],
+        }
+
+    return {
+        "web_items": select_web_items([_slim(i) for i in web], settings["max_items"]),
+        "news_items": select_web_items([_slim(i) for i in news], MAX_NEWS_ITEMS, per_source=3),
+        "source_problems": problems[:5],
+    }
 
 
 # ---- deterministic facts -------------------------------------------------
@@ -71,9 +212,11 @@ def gather_facts(
     back); without it the window is the last ``RECENT_HOURS``.
     """
     storage = app.storage
-    today = date.today().isoformat()
+    today = local_today(app, user_id)
     cutoff = (datetime.now(timezone.utc) - timedelta(hours=RECENT_HOURS)).isoformat()
     since = _clamp_since(since) or cutoff
+    settings = briefing_settings(app, user_id)
+    on = settings["sections"]
 
     placeholders = ",".join("?" for _ in _ACTIVE_STATUSES)
 
@@ -128,18 +271,20 @@ def gather_facts(
         (cutoff, cutoff),
     )
 
-    return {
+    facts = {
         "date": today,
         "since": since,
-        "overdue_tasks": [dict(r) for r in overdue],
-        "today_tasks": [dict(r) for r in due_today],
-        "reminders_today": [dict(r) for r in reminders],
-        "recent_notes": recent_notes,
-        "top_topics": [dict(r) for r in topic_rows],
-        "arrivals_by_source": arrivals_by_source(storage, since),
-        "contradictions": new_contradictions(storage, since),
-        "rediscovered": rediscover(app, user_id, since),
+        "overdue_tasks": [dict(r) for r in overdue] if on["tasks"] else [],
+        "today_tasks": [dict(r) for r in due_today] if on["tasks"] else [],
+        "reminders_today": [dict(r) for r in reminders] if on["reminders"] else [],
+        "recent_notes": recent_notes if on["knowledge"] else [],
+        "top_topics": [dict(r) for r in topic_rows] if on["knowledge"] else [],
+        "arrivals_by_source": arrivals_by_source(storage, since) if on["knowledge"] else [],
+        "contradictions": new_contradictions(storage, since) if on["insights"] else [],
+        "rediscovered": rediscover(app, user_id, since) if on["insights"] else None,
     }
+    facts.update(_web_facts(app, user_id, since, settings))
+    return facts
 
 
 def _clamp_since(since: str | None) -> str | None:
@@ -399,10 +544,28 @@ def render_sections(facts: dict) -> str:
             "briefing.rediscovered_line", title=r["title"], because=r["because_title"],
         ),
     )
+    _section(t("briefing.section.sources"), facts.get("web_items") or [], _web_line)
+    _section(t("briefing.section.news"), facts.get("news_items") or [], _web_line)
+    _section(
+        t("briefing.section.source_problems"), facts.get("source_problems") or [],
+        lambda p: "- " + t("briefing.source_problem_line", name=p["name"], error=p["error"]),
+    )
 
     if not lines:
         return "Nothing on the radar today — no due tasks, no new notes."
     return "\n".join(lines).strip()
+
+
+_LINK_UNSAFE = re.compile(r"[\[\]()*_`]")
+
+
+def _web_line(item: dict) -> str:
+    """One entry as a markdown line. Titles are external data: no markup survives."""
+    title = _LINK_UNSAFE.sub(" ", item.get("title") or "").strip()
+    source = _LINK_UNSAFE.sub(" ", item.get("source") or "").strip()
+    url = item.get("url") or ""
+    text = f"[{title}]({url})" if url and " " not in url and ")" not in url else title
+    return f"- {text} ({source})" if source else f"- {text}"
 
 
 # ---- synthesis (one LLM call) --------------------------------------------
@@ -493,6 +656,9 @@ def build_briefing(
             "recent_notes": len(facts["recent_notes"]),
             "arrivals": sum(a["count"] for a in facts.get("arrivals_by_source") or []),
             "contradictions": len(facts.get("contradictions") or []),
+            "web_items": len(facts.get("web_items") or []),
+            "news_items": len(facts.get("news_items") or []),
+            "source_problems": len(facts.get("source_problems") or []),
         },
     }
 
@@ -518,23 +684,31 @@ def needs_you(app: Any, user_id: str = "default") -> dict:
     }
 
 
-def get_or_build_briefing(app: Any, user_id: str = "default") -> dict:
+def get_or_build_briefing(
+    app: Any, user_id: str = "default", *, rebuild: bool = False,
+) -> dict:
     """Return today's briefing, building (and caching) it once per day.
 
     The cached part is the built briefing. ``needs_you`` is attached fresh
     on every call, because inbox entries resolve during the day and the
     number must keep matching the inbox badge.
+
+    ``rebuild`` builds today's briefing again (after a settings change or
+    on request) over the same window as the cached one.
     """
-    today = date.today().isoformat()
+    today = local_today(app, user_id)
     previous: Any = None
     try:
         previous = app.memory.get(user_id, "system", "briefing_cache")
     except Exception:
         previous = None
-    if isinstance(previous, dict) and previous.get("date") == today:
+    if isinstance(previous, dict) and previous.get("date") == today and not rebuild:
         return {**previous, "needs_you": needs_you(app, user_id)}
 
-    since = previous.get("generated_at") if isinstance(previous, dict) else None
+    if isinstance(previous, dict) and previous.get("date") == today:
+        since = previous.get("since")  # same window as today's first build
+    else:
+        since = previous.get("generated_at") if isinstance(previous, dict) else None
     briefing = build_briefing(app, user_id, since=since)
     app.memory.set(
         user_id, "system", "briefing_cache", briefing, created_by="briefing",
@@ -544,7 +718,8 @@ def get_or_build_briefing(app: Any, user_id: str = "default") -> dict:
         _remember_rediscovered(app, user_id, rediscovered["path"], today)
     try:
         app.audit.log(
-            "briefing.built", user_id=user_id, details=briefing["counts"],
+            "briefing.built", user_id=user_id,
+            details={**briefing["counts"], "rebuild": bool(rebuild)},
         )
     except Exception:
         logger.debug("audit log failed for briefing.built", exc_info=True)
@@ -567,7 +742,7 @@ def first_message(app: Any, user_id: str = "default") -> dict:
 
 def mark_first_message_shown(app: Any, user_id: str = "default") -> str:
     """Record that today's briefing was shown in the web chat. Audited."""
-    today = date.today().isoformat()
+    today = local_today(app, user_id)
     app.memory.set(
         user_id, "system", "briefing_web_shown", today, created_by="briefing",
     )
@@ -625,7 +800,7 @@ def deliver_briefing(
         logger.info("briefing skipped: no Telegram channel configured")
         return {"sent": False, "reason": "telegram_not_configured"}
 
-    sent_date = (now or datetime.now()).date().isoformat()
+    sent_date = (now or local_now(app, user_id)).date().isoformat()
     briefing = get_or_build_briefing(app, user_id)
     sent = reminder_service.dispatch("telegram", briefing["markdown"])
     if not sent:

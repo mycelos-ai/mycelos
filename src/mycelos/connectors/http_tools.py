@@ -42,10 +42,16 @@ def http_get(
     url: str,
     headers: dict[str, str] | None = None,
     timeout: int = DEFAULT_TIMEOUT,
+    max_body: int = 50_000,
 ) -> dict[str, Any]:
-    """HTTP GET request. Returns {status, headers, body}."""
+    """HTTP GET request. Returns {status, headers, body}.
+
+    ``max_body`` caps the returned body in characters (the proxy clamps it
+    to its own maximum).
+    """
+    max_body = max(1, min(int(max_body), 2_000_000))
     if _proxy_client is not None:
-        return _proxy_client.http_get(url, headers=headers, timeout=timeout)
+        return _proxy_client.http_get(url, headers=headers, timeout=timeout, max_body=max_body)
     try:
         _validate_url(url)
         response = httpx.get(
@@ -54,7 +60,7 @@ def http_get(
         return {
             "status": response.status_code,
             "headers": dict(response.headers),
-            "body": response.text[:50_000],  # Cap at 50k chars
+            "body": response.text[:max_body],
             "url": str(response.url),
         }
     except ValueError as e:

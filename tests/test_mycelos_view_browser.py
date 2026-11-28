@@ -338,3 +338,30 @@ def test_restored_approval_card_after_reload(page, view_server):
         buttons = _shadow(page, index, ".actions button")
         for i in range(2):
             expect(buttons.nth(i)).to_be_disabled()
+
+
+def test_feed_entries_link_out_safely(page, view_server):
+    """Feed entries come from the web: only http(s) links, opened without opener."""
+    from playwright.sync_api import expect
+
+    view = view_to_dict(make_view("feed", title="Neu aus deinen Quellen", reason="r", data={"entries": [
+        {"title": "Release 4.2", "url": "https://example.org/4-2", "source": "Blog", "date": "2026-11-28", "pinned": True},
+        {"title": "<img src=x onerror=alert(1)>", "url": "https://example.org/x"},
+        {"title": "No link", "url": "javascript:alert(1)", "summary": "<b>plain</b>"},
+    ]}))
+    # A client could send a tampered payload; the renderer checks links again.
+    view["data"]["entries"].append({"title": "Tampered", "url": "javascript:alert(2)"})
+    _, errors = _open(page, view_server, [])
+    page.evaluate("views => window.show(views)", [view])
+    items = _shadow(page, 0, "ul.feed li")
+    expect(items).to_have_count(4)
+    link = items.nth(0).locator("a")
+    expect(link).to_have_attribute("href", "https://example.org/4-2")
+    expect(link).to_have_attribute("rel", "noopener noreferrer nofollow")
+    expect(items.nth(0)).to_have_class("pinned")
+    expect(items.nth(1).locator("a")).to_have_text("<img src=x onerror=alert(1)>")
+    expect(items.nth(2).locator("a")).to_have_count(0)
+    expect(items.nth(2).locator("p")).to_have_text("<b>plain</b>")
+    expect(items.nth(3).locator("a")).to_have_count(0)
+    assert _shadow(page, 0, "img").count() == 0
+    assert errors == []
